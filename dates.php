@@ -3,7 +3,6 @@
     $tbFeries = array(); //jours fériés France Moselle
     function defJoursFeries($annee)
     {
-        global $anneeFeries;
         global $tbFeries;
 
         $dpaques = easter_date($annee) + 43200; // midi
@@ -27,6 +26,7 @@
             array("m" => date("m", $p3) + 0, "j" => date("d", $p3) + 0), //Jeudi de l'Ascension
             array("m" => date("m", $p4) + 0, "j" => date("d", $p4) + 0), //Lundi de Pentecôte
         );
+        return $tbFeries;
     }
 
     function nb_jours($date1, $date2, $dem = "-")
@@ -41,7 +41,7 @@
         return $nbjo;
     }
 
-    function nb_jours_ouvres($date1, $date2, $dem = "-")
+    function nb_jours_ouvres($date1, $date2, $dem = "-", $exclureFeries = true)
     {
         /* http://www.eggheadcafe.com/community/aspnet/2/44982/how-to-calculate-num-of-w.aspx */
 
@@ -67,11 +67,24 @@
         } else {
             $nbjo = ((floor($tSpan / 7) * 5) + Min(($dowEnd + 6) - Min($dowStart, 6), 5));
         }
+
+        // retrait des jours fériés tombant un jour de semaine dans l'intervalle [date1, date2]
+        if ($exclureFeries && $mk1 <= $mk2) {
+            for ($annee = (int) $a1; $annee <= (int) $a2; $annee++) {
+                foreach (defJoursFeries($annee) as $f) {
+                    $mkf = mktime(12, 0, 0, $f["m"], $f["j"], $annee);
+                    if ($mkf >= $mk1 && $mkf <= $mk2 && date("N", $mkf) < 6) {
+                        $nbjo--;
+                    }
+                }
+            }
+        }
         return $nbjo;
     }
 
     function dateExcel($dateExcel /** format numérique */) /* return yyyy.mm.dd hh:mm:ss */
     {
-        return date('Y.m.d H:i:s', ($dateExcel - 25569)*24*60*60);
+        // gmdate : un numéro de série Excel n'a pas de fuseau horaire
+        return gmdate('Y.m.d H:i:s', (int) round(($dateExcel - 25569) * 86400));
     }
 
