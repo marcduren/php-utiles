@@ -4,7 +4,7 @@
  * Gère les en-têtes CORS et renvoie les données reçues.
  *
  * Usage :
- *   require 'cors.php';
+ *   require 'cors2.php';
  *   $postData = cors(['https://app.exemple.fr', 'http://localhost:5173']);
  *   $postData = cors('*'); // toutes les origines
  *
