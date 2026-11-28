@@ -5,7 +5,7 @@
 `cors2.php` fournit une seule fonction, `cors()`, à appeler en tête d'un point d'API PHP. Elle envoie les en-têtes CORS, répond seule aux requêtes de pré-vol `OPTIONS`, et renvoie les données reçues sous forme de tableau.
 
 ```php
-function cors(string|array $origines = '*'): array
+function cors($origines = '*'): array   // $origines : string ou array
 ```
 
 | Paramètre | Valeur | Effet |
@@ -17,7 +17,7 @@ Une origine s'écrit **schéma + hôte + port**, sans barre finale : `https://ap
 
 **Retour** : les données reçues (tableau vide si aucune). Pour `OPTIONS` ou un JSON invalide, la fonction termine le script et ne renvoie rien.
 
-**Prérequis** : PHP 8.0 ou plus récent (types union, `str_contains`). Appeler `cors()` avant tout affichage, puisqu'elle envoie des en-têtes.
+**Prérequis** : PHP 7.4 ou plus récent. Appeler `cors()` avant tout affichage, puisqu'elle envoie des en-têtes.
 
 ## Comportement selon la requête
 

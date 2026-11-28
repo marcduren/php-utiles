@@ -1,7 +1,7 @@
 <?php
 
 /**
- * Gère les en-têtes CORS et renvoie les données reçues.
+ * Gère les en-têtes CORS et renvoie les données reçues (PHP 7.4 et plus).
  *
  * Usage :
  *   require 'cors2.php';
@@ -17,7 +17,7 @@
  *                               des origines autorisées (schéma + hôte + port).
  * @return array Données reçues (tableau vide si aucune).
  */
-function cors(string|array $origines = '*'): array
+function cors($origines = '*'): array
 {
     $methode = $_SERVER['REQUEST_METHOD'] ?? 'GET';
     $origine = $_SERVER['HTTP_ORIGIN'] ?? '';
@@ -51,7 +51,7 @@ function cors(string|array $origines = '*'): array
     $contentType = strtolower($_SERVER['CONTENT_TYPE'] ?? '');
 
     // formulaire classique envoyé en POST : PHP a déjà rempli $_POST
-    if ($methode === 'POST' && $contentType !== '' && !str_contains($contentType, 'json')) {
+    if ($methode === 'POST' && $contentType !== '' && strpos($contentType, 'json') === false) {
         return $_POST;
     }
 
@@ -61,7 +61,7 @@ function cors(string|array $origines = '*'): array
     }
 
     // formulaire envoyé en PUT / PATCH / DELETE
-    if (str_contains($contentType, 'application/x-www-form-urlencoded')) {
+    if (strpos($contentType, 'application/x-www-form-urlencoded') !== false) {
         parse_str($corps, $donnees);
         return $donnees;
     }
