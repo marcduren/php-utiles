@@ -272,8 +272,14 @@ class interface_mysql implements sqlInterface
 
     public function sql_connect($host, $user, $password, $database)
     {
+        // Depuis PHP 8.1, mysqli lève des exceptions par défaut : on revient
+        // aux retours false attendus par cette classe (cf. sql_error()).
+        mysqli_report(MYSQLI_REPORT_OFF);
+
         $this->dbLink = mysqli_connect($host, $user, $password, $database);
-        mysqli_set_charset($this->dbLink, "utf8");
+        if ($this->dbLink) {
+            mysqli_set_charset($this->dbLink, "utf8");
+        }
         return $this->dbLink;
     }
 
