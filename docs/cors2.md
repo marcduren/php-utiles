@@ -89,7 +89,7 @@ $db->sql_connect('localhost', 'user', 'secret', 'mabase');
 
 switch ($_SERVER['REQUEST_METHOD']) {
     case 'GET':
-        $res = $db->sql_query('SELECT id, nom FROM clients WHERE id = ?', 'i', [(int)($data['id'] ?? 0)]);
+        $res = $db->sql_query('SELECT id, nom FROM clients WHERE id = ?', [(int)($data['id'] ?? 0)], 'i');
         echo json_encode($db->sql_fetch_all($res));
         break;
 
@@ -103,7 +103,7 @@ switch ($_SERVER['REQUEST_METHOD']) {
         break;
 
     case 'DELETE':
-        $db->sql_query('DELETE FROM clients WHERE id = ?', 'i', [(int)($data['id'] ?? 0)]);
+        $db->sql_query('DELETE FROM clients WHERE id = ?', [(int)($data['id'] ?? 0)], 'i');
         http_response_code(204);
         break;
 

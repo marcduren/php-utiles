@@ -42,7 +42,7 @@ if ($db->sql_query_cmd($cmd)) {
     $id = $db->sql_insert_id();
 }
 
-$res = $db->sql_query('SELECT * FROM clients WHERE id = ?', 'i', [$id]);
+$res = $db->sql_query('SELECT * FROM clients WHERE id = ?', [$id], 'i');
 while ($row = $db->sql_fetch_assoc($res)) {
     echo $row['nom'];
 }
@@ -65,7 +65,7 @@ $cmd->MakeInsertQuery('clients', 'id');
 $res = $db->sql_query_cmd($cmd);
 $id = $db->sql_fetch_result($res, 0, 'id');
 
-$res = $db->sql_query('SELECT * FROM clients WHERE id = $1', 'i', [$id]);
+$res = $db->sql_query('SELECT * FROM clients WHERE id = $1', [$id], 'i');
 ```
 
 ## Référence de la classe sqlCmd
@@ -122,16 +122,16 @@ Pour PostgreSQL, une valeur PHP `null` est envoyée comme `NULL` et un booléen 
 
 **Exécuter une requête libre**
 
-`sql_query($query, $types = "", $params = [])` exécute n'importe quel SQL. Sans `$types` ni `$params`, la requête est envoyée directement. Sinon elle est préparée ; `strlen($types)` doit égaler `count($params)`, faute de quoi la méthode renvoie `false`.
+`sql_query($query, $params = [], $types = null)` exécute n'importe quel SQL. Sans `$params` ni `$types`, la requête est envoyée directement. Sinon elle est préparée ; sans `$types`, toutes les valeurs sont passées en `"s"`. `strlen($types)` doit égaler `count($params)`, faute de quoi la méthode renvoie `false`.
 
 |  | MySQL | PostgreSQL |
 | --- | --- | --- |
 | Marqueur de paramètre | `?` | `$1`, `$2`… |
-| Exemple | `sql_query('SELECT * FROM t WHERE a = ? AND b = ?', 'is', [$a, $b])` | `sql_query('SELECT * FROM t WHERE a = $1 AND b = $2', 'is', [$a, $b])` |
+| Exemple | `sql_query('SELECT * FROM t WHERE a = ? AND b = ?', [$a, $b], 'is')` | `sql_query('SELECT * FROM t WHERE a = $1 AND b = $2', [$a, $b], 'is')` |
 
 En PHP, écrivez la requête PostgreSQL entre apostrophes simples : entre guillemets doubles, `$1` serait interprété comme une variable.
 
-`sql_query_cmd($cmd)` est un raccourci pour `sql_query($cmd->GetSQL(), $cmd->GetParamTypes(), $cmd->GetParams())`.
+`sql_query_cmd($cmd)` est un raccourci pour `sql_query($cmd->GetSQL(), $cmd->GetParams(), $cmd->GetParamTypes())`.
 
 ## Résultats
 

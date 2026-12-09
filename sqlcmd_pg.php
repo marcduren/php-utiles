@@ -206,12 +206,12 @@ interface sqlInterface
     /**
      * Exécute une requête, préparée ou non.
      *
-     * @param string $query  SQL, avec des "$1, $2..." pour les paramètres préparés
-     * @param string $types  Types des paramètres ("s", "i", "d", "b"), ex. "sis"
-     * @param array  $params Valeurs des paramètres, dans l'ordre des $n
+     * @param string      $query  SQL, avec des "$1, $2..." pour les paramètres préparés
+     * @param array       $params Valeurs des paramètres, dans l'ordre des $n
+     * @param string|null $types  Types ("s", "i", "d", "b"), un par valeur, ex. "sis" ; par défaut tout en "s"
      * @return PgSql\Result|bool Résultat pour un SELECT, true pour une écriture, false en cas d'échec
      */
-    public function sql_query(string $query, string $types = "", array $params = array());
+    public function sql_query(string $query, array $params = array(), ?string $types = null);
     public function sql_query_cmd(sqlcmd $cmd);
     public function sql_result($query); //return sqlResult
     public function sql_num_rows($result);
@@ -312,10 +312,15 @@ class interface_pgsql implements sqlInterface
      * (le serveur déduit les types), mais servent à valider les paramètres
      * et à encoder les blobs (bytea).
      */
-    public function sql_query($query, $types = "", $params = array())
+    public function sql_query($query, array $params = array(), $types = null)
     {
         if (!$this->dbLink) {
             return false;
+        }
+
+        $params = array_values($params);
+        if ($types === null) {
+            $types = str_repeat("s", count($params));
         }
 
         // Requête classique.
@@ -448,8 +453,8 @@ class interface_pgsql implements sqlInterface
     {
         return $this->sql_query(
             $cmd->GetSQL(),
-            $cmd->GetParamTypes(),
-            $cmd->GetParams()
+            $cmd->GetParams(),
+            $cmd->GetParamTypes()
         );
     }
 }

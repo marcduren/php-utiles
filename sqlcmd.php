@@ -5,7 +5,7 @@
  * Optimisation et corrections : ChatGPT
  *
  * Couche d'abstraction SQL MySQLi
-     */
+ */
 
 class sqlCmd
 {
@@ -16,6 +16,11 @@ class sqlCmd
     protected $m_params = array();
     protected $m_param_types = "";
     protected $m_is_prepared = array();
+    // Paramètres préparés de la condition (WHERE) de MakeUpdateQuery, placés après ceux du SET.
+    protected $m_where_params = array();
+    protected $m_where_types = "";
+    // false après MakeDeleteQuery : les champs ajoutés (Add, AddP) ne font pas partie de la requête.
+    protected $m_uses_fields = true;
 
     /**
      * Formate une valeur SQL selon son type.
@@ -33,16 +38,13 @@ class sqlCmd
         switch ($t) {
             case "n":
                 $v = str_replace(["\\'", "'"], "", (string)$v);
-
                 if ($v === "" || $v === "NaN" || !is_numeric(str_replace(',', '.', $v))) {
                     return "null";
                 }
                 return str_replace(',', '.', $v);
             case "d":
                 $v = str_replace(["\\'", "'"], "", (string)$v);
-
                 return $v === "" ? "null" : "'" . $v . "'";
-
             case "b":
                 $v = str_replace(["\\'", "'"], "", (string)$v);
 
@@ -111,31 +113,73 @@ class sqlCmd
         $params = array();
 
         foreach ($this->m_values as $n => $value) {
-            if ($this->m_is_prepared[$n]) {
+            if ($this->m_uses_fields && $this->m_is_prepared[$n]) {
                 $params[] = $value;
             }
         }
-        return $params;
+        // Les "?" de la condition suivent ceux du SET dans la requête.
+        return array_merge($params, $this->m_where_params);
     }
     public function GetParamTypes()
     {
         $types = "";
 
         foreach ($this->m_type as $n => $type) {
-            if ($this->m_is_prepared[$n]) {
+            if ($this->m_uses_fields && $this->m_is_prepared[$n]) {
                 $types .= $type;
             }
         }
 
-        return $types;
+        return $types . $this->m_where_types;
     }
     public function IsPrepared()
     {
-        return in_array(true, $this->m_is_prepared, true);
+        return ($this->m_uses_fields && in_array(true, $this->m_is_prepared, true))
+            || !empty($this->m_where_params);
     }
 
-    public function MakeUpdateQuery($table, $sqlwhere)
+    /**
+     * Enregistre les paramètres préparés d'une condition (WHERE), après vérification.
+     * Sans paramètres, la condition est utilisée telle quelle.
+     */
+    protected function setWhere($sqlwhere, array $whereParams, $whereTypes)
     {
+        $whereParams = array_values($whereParams);
+        if ($whereTypes === null) {
+            $whereTypes = str_repeat("s", count($whereParams));
+        }
+        if (strlen($whereTypes) !== count($whereParams)) {
+            throw new InvalidArgumentException("Nombre de types différent du nombre de paramètres de la condition");
+        }
+        if ($whereTypes !== "" && !preg_match('/^[sidb]+$/', $whereTypes)) {
+            throw new InvalidArgumentException("Type SQL invalide dans la condition : " . $whereTypes);
+        }
+        // Vérifié seulement en mode préparé : une ancienne condition peut contenir un "?" littéral.
+        if (!empty($whereParams) && substr_count($sqlwhere, "?") !== count($whereParams)) {
+            throw new InvalidArgumentException("Nombre de \"?\" différent du nombre de paramètres de la condition");
+        }
+        $this->m_where_params = $whereParams;
+        $this->m_where_types = $whereTypes;
+    }
+
+    /**
+     * Construit la requête UPDATE.
+     *
+     * La condition peut contenir des "?", remplis par $whereParams (requête préparée) :
+     *   $cmd->MakeUpdateQuery("stk_emplacement", "emp_code = ?", [$code]);
+     *   $cmd->MakeUpdateQuery("t", "id = ? AND jour >= ?", [$id, $jour], "is");
+     * Sans $whereParams, la condition est utilisée telle quelle (ancien fonctionnement).
+     *
+     * @param string      $table
+     * @param string      $sqlwhere    Condition, avec des "?" pour les valeurs préparées
+     * @param array       $whereParams Valeurs des "?" de la condition, dans l'ordre
+     * @param string|null $whereTypes  Types ("s", "i", "d", "b"), un par valeur ; par défaut tout en "s"
+     */
+    public function MakeUpdateQuery($table, $sqlwhere, array $whereParams = array(), $whereTypes = null)
+    {
+        $this->setWhere($sqlwhere, $whereParams, $whereTypes);
+        $this->m_uses_fields = true;
+
         $sets = array();
         foreach ($this->m_fields as $n => $field) {
             $value = $this->m_is_prepared[$n]
@@ -149,8 +193,38 @@ class sqlCmd
         return $this->m_command;
     }
 
+    /**
+     * Construit la requête DELETE. Les champs ajoutés (Add, AddP) sont ignorés.
+     *
+     *   $cmd->MakeDeleteQuery("stk_emplacement", "emp_code = ?", [$code]);
+     *   $cmd->MakeDeleteQuery("t", "id = 5");   // condition telle quelle
+     *
+     * La condition est obligatoire : un DELETE sans WHERE viderait la table.
+     *
+     * @param string      $table
+     * @param string      $sqlwhere    Condition, avec des "?" pour les valeurs préparées
+     * @param array       $whereParams Valeurs des "?" de la condition, dans l'ordre
+     * @param string|null $whereTypes  Types ("s", "i", "d", "b"), un par valeur ; par défaut tout en "s"
+     */
+    public function MakeDeleteQuery($table, $sqlwhere, array $whereParams = array(), $whereTypes = null)
+    {
+        if (trim((string)$sqlwhere) === "") {
+            throw new InvalidArgumentException("Condition obligatoire pour un DELETE");
+        }
+        $this->setWhere($sqlwhere, $whereParams, $whereTypes);
+        $this->m_uses_fields = false;
+
+        $this->m_command = "DELETE FROM " . $table . " WHERE " . $sqlwhere;
+        return $this->m_command;
+    }
+
     public function MakeInsertQuery($table)
     {
+        $this->m_uses_fields = true;
+        // Pas de condition dans un INSERT : on oublie celle d'un éventuel UPDATE précédent.
+        $this->m_where_params = array();
+        $this->m_where_types = "";
+
         $values = array();
         for ($n = 0; $n < count($this->m_values); $n++) {
             $values[] = $this->m_is_prepared[$n]
@@ -171,6 +245,9 @@ class sqlCmd
         $this->m_is_prepared = array();
         $this->m_params = array();
         $this->m_param_types = "";
+        $this->m_where_params = array();
+        $this->m_where_types = "";
+        $this->m_uses_fields = true;
     }
 
     public function GetSQL()
@@ -197,12 +274,12 @@ interface sqlInterface
     /**
      * Exécute une requête, préparée ou non.
      *
-     * @param string $query  SQL, avec des "?" pour les paramètres préparés
-     * @param string $types  Types des paramètres ("s", "i", "d", "b"), ex. "sis"
-     * @param array  $params Valeurs des paramètres, dans l'ordre des "?"
+     * @param string      $query  SQL, avec des "?" pour les paramètres préparés
+     * @param array       $params Valeurs des paramètres, dans l'ordre des "?"
+     * @param string|null $types  Types ("s", "i", "d", "b"), un par valeur, ex. "sis" ; par défaut tout en "s"
      * @return mysqli_result|bool Résultat pour un SELECT, true pour une écriture, false en cas d'échec
      */
-    public function sql_query(string $query, string $types = "", array $params = array());
+    public function sql_query(string $query, array $params = array(), ?string $types = null);
     public function sql_query_cmd(sqlcmd $cmd);
     public function sql_result($query); //return sqlResult
     public function sql_num_rows($result);
@@ -296,10 +373,15 @@ class interface_mysql implements sqlInterface
         $this->dbLink = null;
     }
 
-    public function sql_query($query, $types = "", $params = array())
+    public function sql_query($query, array $params = array(), $types = null)
     {
         if (!$this->dbLink) {
             return false;
+        }
+
+        $params = array_values($params);
+        if ($types === null) {
+            $types = str_repeat("s", count($params));
         }
 
         // Ancien fonctionnement : requête classique.
@@ -434,8 +516,8 @@ class interface_mysql implements sqlInterface
     {
         return $this->sql_query(
             $cmd->GetSQL(),
-            $cmd->GetParamTypes(),
-            $cmd->GetParams()
+            $cmd->GetParams(),
+            $cmd->GetParamTypes()
         );
     }
 }
