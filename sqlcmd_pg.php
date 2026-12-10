@@ -1,8 +1,15 @@
 <?php
-/*
- * auteur : Marc Duren
- * Version PostgreSQL (extension pgsql) de sqlcmd.php
- */
+function sqllogs($log)
+{
+    $fp = __DIR__ . "/log/";
+    if (is_writable($fp)) {
+        $handle = fopen($fp . "sql.log", 'a');
+        if ($handle) {
+            fwrite($handle, date("d.m.Y H:i:s") . " " . $log . "\n");
+            fclose($handle); // fclose uniquement si fopen a réussi
+        }
+    }
+}
 
 class sqlCmd
 {
@@ -13,6 +20,28 @@ class sqlCmd
     protected $m_params = array();
     protected $m_param_types = "";
     protected $m_is_prepared = array();
+    protected $m_where_params = array();
+    protected $m_where_types = "";
+
+    /**
+     * Déduit la chaîne de types ("i", "d", "s") des valeurs des paramètres :
+     * int -> "i", float -> "d", tout le reste (chaîne, null, booléen) -> "s".
+     * Les blobs ("b") ne peuvent pas être déduits : passer les types explicitement.
+     */
+    public static function inferTypes(array $params)
+    {
+        $types = "";
+        foreach ($params as $value) {
+            if (is_int($value)) {
+                $types .= "i";
+            } elseif (is_float($value)) {
+                $types .= "d";
+            } else {
+                $types .= "s";
+            }
+        }
+        return $types;
+    }
 
     /**
      * Formate une valeur SQL selon son type.
@@ -39,10 +68,8 @@ class sqlCmd
                 $v = str_replace(["\\'", "'"], "", (string)$v);
 
                 return $v === "" ? "null" : "'" . $v . "'";
-
             case "b":
                 $v = str_replace(["\\'", "'"], "", (string)$v);
-
                 if ($v === "") {
                     return "null";
                 }
@@ -112,6 +139,9 @@ class sqlCmd
                 $params[] = $value;
             }
         }
+        foreach ($this->m_where_params as $value) {
+            $params[] = $value;
+        }
         return $params;
     }
     public function GetParamTypes()
@@ -124,18 +154,29 @@ class sqlCmd
             }
         }
 
-        return $types;
+        return $types . $this->m_where_types;
     }
     public function IsPrepared()
     {
-        return in_array(true, $this->m_is_prepared, true);
+        return in_array(true, $this->m_is_prepared, true) || !empty($this->m_where_params);
     }
 
     /**
      * PostgreSQL utilise des paramètres numérotés ($1, $2...) et non "?".
+     *
+     * La clause WHERE peut être paramétrée comme sql_query() :
+     *   $cmd->MakeUpdateQuery("prod.ptf_ligne", "lptf_id=$1 AND lofc_id=$2", [$lptf_id, $lofc_id], "ii");
+     * Les placeholders de $sqlwhere sont numérotés à partir de $1 ; ils sont
+     * automatiquement décalés après les paramètres du SET (ajoutés par AddP).
+     *
+     * @param string $sqlwhere Clause WHERE (sans le mot-clé WHERE).
+     * @param array  $params   Valeurs des paramètres du WHERE.
+     * @param string $types    Types des paramètres du WHERE ("s", "i", "d", "b"), déduits des valeurs si vide.
      */
-    public function MakeUpdateQuery($table, $sqlwhere)
+    public function MakeUpdateQuery($table, $sqlwhere, $params = array(), $types = "")
     {
+        $params = $this->checkWhereParams("MakeUpdateQuery", $types, $params);
+
         $sets = array();
         $i = 0;
         foreach ($this->m_fields as $n => $field) {
@@ -146,8 +187,65 @@ class sqlCmd
             $sets[] = $field . "=" . $value;
         }
 
+        // Décalage des placeholders du WHERE après ceux du SET.
+        if (!empty($params) && $i > 0) {
+            $offset = $i;
+            $sqlwhere = preg_replace_callback('/\$(\d+)/', function ($m) use ($offset) {
+                return '$' . ((int)$m[1] + $offset);
+            }, $sqlwhere);
+        }
+        $this->m_where_types = $types;
+        $this->m_where_params = $params;
+
         $this->m_command = "UPDATE " . $table . " SET \n" . implode(",\n", $sets) . " WHERE " . $sqlwhere;
         return $this->m_command;
+    }
+
+    /**
+     * Construit un DELETE. La clause WHERE est paramétrable comme sql_query() :
+     *   $cmd->MakeDeleteQuery("prod.ptf_ligne", "lptf_id=$1", [$lptf_id], "i");
+     *   $db->sql_query_cmd($cmd);
+     *
+     * La clause WHERE est obligatoire (pas de DELETE de toute la table par erreur).
+     * Les champs ajoutés par Add/AddP ne sont pas utilisés : la commande doit être vide.
+     *
+     * @param string $sqlwhere Clause WHERE (sans le mot-clé WHERE).
+     * @param array  $params   Valeurs des paramètres du WHERE.
+     * @param string $types    Types des paramètres du WHERE ("s", "i", "d", "b"), déduits des valeurs si vide.
+     */
+    public function MakeDeleteQuery($table, $sqlwhere, $params = array(), $types = "")
+    {
+        if (trim((string)$sqlwhere) === "") {
+            throw new InvalidArgumentException("MakeDeleteQuery : clause WHERE obligatoire");
+        }
+        if (!empty($this->m_fields)) {
+            throw new LogicException("MakeDeleteQuery : la commande contient des champs (appeler Clear() avant)");
+        }
+        $params = $this->checkWhereParams("MakeDeleteQuery", $types, $params);
+
+        $this->m_where_types = $types;
+        $this->m_where_params = $params;
+
+        $this->m_command = "DELETE FROM " . $table . " WHERE " . $sqlwhere;
+        return $this->m_command;
+    }
+
+    /**
+     * Vérifie les paramètres d'une clause WHERE et les renvoie réindexés.
+     */
+    protected function checkWhereParams($func, &$types, $params)
+    {
+        $params = array_values($params);
+        if ($types === "") {
+            $types = self::inferTypes($params);
+        }
+        if (strlen($types) !== count($params)) {
+            throw new InvalidArgumentException($func . " : le nombre de types ne correspond pas au nombre de paramètres");
+        }
+        if ($types !== "" && strspn($types, "sidb") !== strlen($types)) {
+            throw new InvalidArgumentException($func . " : type SQL invalide : " . $types);
+        }
+        return $params;
     }
 
     /**
@@ -155,6 +253,8 @@ class sqlCmd
      */
     public function MakeInsertQuery($table, $returning = "")
     {
+        $this->m_where_params = array();
+        $this->m_where_types = "";
         $values = array();
         $i = 0;
         for ($n = 0; $n < count($this->m_values); $n++) {
@@ -180,6 +280,8 @@ class sqlCmd
         $this->m_is_prepared = array();
         $this->m_params = array();
         $this->m_param_types = "";
+        $this->m_where_params = array();
+        $this->m_where_types = "";
     }
 
     public function GetSQL()
@@ -206,12 +308,12 @@ interface sqlInterface
     /**
      * Exécute une requête, préparée ou non.
      *
-     * @param string      $query  SQL, avec des "$1, $2..." pour les paramètres préparés
-     * @param array       $params Valeurs des paramètres, dans l'ordre des $n
-     * @param string|null $types  Types ("s", "i", "d", "b"), un par valeur, ex. "sis" ; par défaut tout en "s"
+     * @param string $query  SQL, avec des "$1, $2..." pour les paramètres préparés
+     * @param array  $params Valeurs des paramètres, dans l'ordre des $n
+     * @param string $types  Types des paramètres ("s", "i", "d", "b"), ex. "sis" ; déduits des valeurs si vide
      * @return PgSql\Result|bool Résultat pour un SELECT, true pour une écriture, false en cas d'échec
      */
-    public function sql_query(string $query, array $params = array(), ?string $types = null);
+    public function sql_query(string $query, array $params = array(), string $types = "");
     public function sql_query_cmd(sqlcmd $cmd);
     public function sql_result($query); //return sqlResult
     public function sql_num_rows($result);
@@ -224,6 +326,8 @@ interface sqlInterface
     public function sql_start_transaction();
     public function sql_commit();
     public function sql_rollback();
+    public function sql_fetch_row($result, $r = null); // tableau associatif avec conversion numérique
+    public function assoc_numeric($row); // convertir les 'is_numeric' en numérique
     public function sql_insert_id();
 }
 
@@ -234,6 +338,11 @@ class pgsqlResult implements sqlResult
     public function __construct($r)
     {
         $this->dbResult = $r;
+    }
+
+    public function __destruct()
+    {
+        $this->sql_free_result();
     }
 
     public function sql_num_rows()
@@ -257,6 +366,11 @@ class pgsqlResult implements sqlResult
         return pg_fetch_all($this->dbResult, PGSQL_ASSOC) ?: array();
     }
 
+    public function sql_fetch_result($row, $field)
+    {
+        return pg_fetch_result($this->dbResult, $row, $field);
+    }
+
     public function sql_num_fields()
     {
         return pg_num_fields($this->dbResult);
@@ -269,9 +383,17 @@ class pgsqlResult implements sqlResult
             $this->dbResult = null;
         }
     }
+
+    public function forEachRow($f)
+    {
+        $index = 0;
+        while ($row = pg_fetch_assoc($this->dbResult)) {
+            $f($row, $index++);
+        }
+    }
 }
 
-class interface_pgsql implements sqlInterface
+class pgsqlInterface implements sqlInterface
 {
     public $dbLink = null;
 
@@ -312,21 +434,20 @@ class interface_pgsql implements sqlInterface
      * (le serveur déduit les types), mais servent à valider les paramètres
      * et à encoder les blobs (bytea).
      */
-    public function sql_query($query, array $params = array(), $types = null)
+    public function sql_query($query, $params = array(), $types = "")
     {
         if (!$this->dbLink) {
             return false;
-        }
-
-        $params = array_values($params);
-        if ($types === null) {
-            $types = str_repeat("s", count($params));
         }
 
         // Requête classique.
         if ($types === "" && empty($params)) {
             $r = pg_query($this->dbLink, $query);
             return $this->normalizeResult($r);
+        }
+
+        if ($types === "") {
+            $types = sqlCmd::inferTypes($params);
         }
 
         // Vérification des paramètres.
@@ -395,11 +516,13 @@ class interface_pgsql implements sqlInterface
         return pg_fetch_assoc($result, $r);
     }
 
+    public function sql_fetch_row($result, $r = null)
+    {
+        return $this->assoc_numeric(pg_fetch_assoc($result, $r));
+    }
+
     public function sql_fetch_result($result, $r, $field)
     {
-        if (is_null($r)) {
-            return pg_fetch_result($result, $field);
-        }
         return pg_fetch_result($result, $r, $field);
     }
 
@@ -420,7 +543,7 @@ class interface_pgsql implements sqlInterface
 
     public function sql_start_transaction()
     {
-        return $this->sql_query("START TRANSACTION");
+        return $this->sql_query("BEGIN");
     }
 
     public function sql_commit()
@@ -433,6 +556,18 @@ class interface_pgsql implements sqlInterface
         return $this->sql_query("ROLLBACK");
     }
 
+    public function assoc_numeric($row) // converti les 'is_numeric' en numérique
+    {
+        if (is_array($row)) {
+            foreach ($row as $key => $value) {
+                // nombres "propres" uniquement : on garde en texte "0612345678", "1e5", " 12", etc.
+                if (is_string($value) && preg_match('/^-?(0|[1-9][0-9]*)(\.[0-9]+)?$/', $value)) {
+                    $row[$key] = (strpos($value, ".") !== false) ? floatval($value) : intval($value);
+                }
+            }
+        }
+        return $row;
+    }
     /**
      * PostgreSQL n'a pas d'équivalent à mysqli_insert_id().
      * lastval() renvoie la dernière valeur de séquence de la session
